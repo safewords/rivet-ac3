@@ -1268,11 +1268,7 @@ impl FrameDecoder {
         }
         // --- fast gain codes (E-AC-3) ----------------------------------------
         if eac3 {
-            let fgaincode = if f.frmfgaincode {
-                br.read_bit()?
-            } else {
-                false
-            };
+            let fgaincode = f.frmfgaincode && br.read_bit()?;
             if fgaincode {
                 if f.cplinu {
                     self.chans[CPL].fgaincod = br.read(3)? as u8;
