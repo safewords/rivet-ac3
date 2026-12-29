@@ -191,7 +191,13 @@ impl Frame {
 /// It resynchronises on the 0x0B77 syncword (junk before a syncframe is
 /// skipped), buffers a partial syncframe until the rest arrives, and skips a
 /// damaged syncframe (resetting the overlap-add history) rather than failing
-/// the stream. [`Error::Unsupported`] is returned as soon as it is met.
+/// the stream.
+///
+/// [`Error::Unsupported`] is returned as soon as it is met. The syncframe
+/// that caused it is passed over; the frames decoded before it and the bytes
+/// after it are kept for the next call, [`Decoder::decode`] (with no new
+/// bytes, if there are none) or [`Decoder::flush`]. So a caller can stop
+/// there, or call again and get every other frame.
 ///
 /// The dependent substreams of E-AC-3 independent substream 0 (Annex E) are
 /// decoded, each with a state of its own, and their channels put into the
@@ -220,6 +226,9 @@ pub struct Decoder {
     after_independent_zero: bool,
     /// Skip the dependent substreams (§E.2.8.2's 5.1-or-fewer decoder).
     independent_only: bool,
+    /// Frames decoded and not returned yet: those a call that ended in an
+    /// error had decoded.
+    ready: Vec<Frame>,
     buf: Vec<u8>,
 }
 
@@ -247,6 +256,7 @@ impl Decoder {
             has_dependents: false,
             after_independent_zero: false,
             independent_only: false,
+            ready: Vec::new(),
             buf: Vec::new(),
         }
     }
@@ -282,19 +292,21 @@ impl Decoder {
     ///
     /// # Errors
     ///
-    /// [`Error::Unsupported`] for a stream that uses what this decoder does not
-    /// implement; damaged syncframes are skipped, not reported.
+    /// [`Error::Unsupported`] for a syncframe that uses what this decoder does
+    /// not implement: call again to go on after it. Damaged syncframes are
+    /// skipped, not reported.
     pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Frame>, Error> {
         self.buf.extend_from_slice(data);
         self.drain()
     }
 
     /// Decode what is buffered and drop any partial syncframe left at the
-    /// end. Call once at the end of the stream.
+    /// end. Call at the end of the stream, once, or until it succeeds.
     ///
     /// # Errors
     ///
-    /// [`Error::Unsupported`], as [`Decoder::decode`] returns it.
+    /// [`Error::Unsupported`], as [`Decoder::decode`] returns it; nothing is
+    /// dropped then.
     pub fn flush(&mut self) -> Result<Vec<Frame>, Error> {
         let mut frames = self.drain()?;
         frames.extend(self.pending.take().map(|(f, _)| f));
@@ -322,7 +334,10 @@ impl Decoder {
         let hdr = match dec.decode(frame, &mut pcm) {
             Ok(Some(h)) => h,
             Ok(None) => return Ok(()),
-            Err(Error::Unsupported(e)) => return Err(Error::Unsupported(e)),
+            Err(e @ Error::Unsupported(_)) => {
+                dec.reset();
+                return Err(e);
+            }
             Err(_e) => {
                 #[cfg(feature = "tracing")]
                 tracing::warn!(error = %_e, "eac3: dependent substream frame decode failed, skipping");
@@ -344,12 +359,20 @@ impl Decoder {
         Ok(())
     }
 
+    /// End a call at a syncframe that cannot be decoded: `frames` wait for
+    /// the next call, which reads on from `pos`.
+    fn pass_over(&mut self, pos: usize, frames: Vec<Frame>, e: Error) -> Error {
+        self.buf.drain(..pos);
+        self.ready = frames;
+        e
+    }
+
     #[allow(
         clippy::used_underscore_binding,
         reason = "the binding is read only with the `tracing` feature on"
     )]
     fn drain(&mut self) -> Result<Vec<Frame>, Error> {
-        let mut frames = Vec::new();
+        let mut frames = std::mem::take(&mut self.ready);
         let mut pos = 0usize;
         while self.buf.len() - pos >= 8 {
             // resync: find the next 0x0B77
@@ -370,7 +393,11 @@ impl Decoder {
             }
             let hdr = match parse_header(&self.buf[pos..]) {
                 Ok(h) => h,
-                Err(Error::Unsupported(e)) => return Err(Error::Unsupported(e)),
+                Err(e @ Error::Unsupported(_)) => {
+                    // Its length is not known: go on from the next syncword.
+                    self.inner.reset();
+                    return Err(self.pass_over(pos + 2, frames, e));
+                }
                 Err(_e) => {
                     #[cfg(feature = "tracing")]
                     tracing::debug!(error = %_e, "ac3: bad sync header, skipping a byte");
@@ -387,8 +414,11 @@ impl Decoder {
                 // A dependent substream: of independent substream 0 when it
                 // follows that one (substream ids number the dependent
                 // substreams of the independent substream before them).
-                if self.after_independent_zero && !self.independent_only {
-                    self.add_dependent(&frame, hdr.substreamid)?;
+                if self.after_independent_zero
+                    && !self.independent_only
+                    && let Err(e) = self.add_dependent(&frame, hdr.substreamid)
+                {
+                    return Err(self.pass_over(pos, frames, e));
                 }
                 continue;
             }
@@ -412,7 +442,10 @@ impl Decoder {
                     }
                 }
                 Ok(None) => {}
-                Err(Error::Unsupported(e)) => return Err(Error::Unsupported(e)),
+                Err(e @ Error::Unsupported(_)) => {
+                    self.inner.reset();
+                    return Err(self.pass_over(pos, frames, e));
+                }
                 Err(_e) => {
                     // A damaged frame: report it, keep the overlap history
                     // honest and carry on with the next syncframe.
