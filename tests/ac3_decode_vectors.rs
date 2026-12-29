@@ -1,9 +1,9 @@
 //! Cross-check of this crate's AC-3 / E-AC-3 decoder against independent
-//! implementations, run as black boxes. No FFmpeg is involved anywhere.
+//! implementations, run as black boxes. No `FFmpeg` is involved anywhere.
 //!
 //! - The committed fixture (`tests/data/aften_51_448k.*`, made by
 //!   `tools/make_fixture.sh`) is a stream from aften, an independent AC-3
-//!   encoder, with liba52's decode of it (GStreamer's `a52dec` element) as
+//!   encoder, with liba52's decode of it (`GStreamer`'s `a52dec` element) as
 //!   16-bit PCM. It runs on every `cargo test`.
 //! - The sweep runs over the directory `RIVET_AC3_VECTORS` names: the aften
 //!   vectors `tools/make_vectors.sh` makes (each an elementary stream plus
@@ -13,7 +13,7 @@
 //!   own test kit. Without the variable the sweep is skipped, unless
 //!   `RIVET_AC3_REQUIRE_VECTORS` is set (as in CI's oracle job), when a
 //!   missing directory fails.
-//! - E-AC-3 has no decoder available to compare with but FFmpeg's, which is
+//! - E-AC-3 has no decoder available to compare with but `FFmpeg`'s, which is
 //!   not used. Dolby's E-AC-3 encode of its channel-identification programme
 //!   is instead checked against liba52's decode of Dolby's AC-3 encode of the
 //!   same programme: same timing, levels, and band energies, and a waveform
@@ -33,6 +33,7 @@
 //! these numbers — it desynchronises the mantissa parse and the error jumps
 //! to signal level (see `ac3_table_mutation` in this crate's tests).
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use ac3::{Decoder, Features, FrameDecoder, Header, Options, frame_crc_ok, parse_header};
@@ -189,17 +190,16 @@ fn noise_floor(es: &[u8], drc_scale: f32, ours: &Decoded) -> Stats {
 fn report(name: &str, s: &Stats) -> String {
     let mut line = format!("{name}: {} samples/ch, {} ch;", s.compared, s.channels);
     if s.masked_blocks > 0 {
-        line.push_str(&format!(
-            " {} mixed-transform blocks masked;",
-            s.masked_blocks
-        ));
+        write!(line, " {} mixed-transform blocks masked;", s.masked_blocks).unwrap();
     }
     for c in 0..s.channels {
-        line.push_str(&format!(
+        write!(
+            line,
             " ch{c} rms={:.3} peak={:.2} LSB16;",
             s.rms[c] / LSB16,
             s.peak[c] / LSB16
-        ));
+        )
+        .unwrap();
     }
     line
 }
@@ -224,7 +224,8 @@ fn report(name: &str, s: &Stats) -> String {
 /// extension's noise blend, AHT) never reach this gate.
 fn check(name: &str, s: &Stats, noise: &Stats, d: &Decoded) {
     let mut line = report(name, s);
-    line.push_str(&format!(
+    write!(
+        line,
         " noise rms={} peak={} LSB16; dithered {}/{} bins; dynrng blocks {}/{}; features: {}",
         noise
             .rms
@@ -243,7 +244,8 @@ fn check(name: &str, s: &Stats, noise: &Stats, d: &Decoded) {
         d.drc.0,
         d.drc.1,
         d.features
-    ));
+    )
+    .unwrap();
     println!("{line}");
     assert!(s.compared > 0, "{name}: nothing compared");
     // `RIVET_AC3_REPORT_ONLY` turns the gate into a report, to see every
@@ -569,7 +571,7 @@ fn db(x: f64) -> f64 {
 /// Dolby's E-AC-3 encode of its channel-identification programme (5.1 at
 /// 256 kbit/s: spectral extension, AHT with VQ / GAQ / large mantissas,
 /// coupling, `dynrng`) against liba52's decode of Dolby's AC-3 encode of the
-/// same programme (5.1 at 640 kbit/s). No E-AC-3 decoder but FFmpeg's exists
+/// same programme (5.1 at 640 kbit/s). No E-AC-3 decoder but `FFmpeg`'s exists
 /// to compare with, and the two encodes are lossy in different ways, so this
 /// is not a sample-level match; it is what only a correct decode of both
 /// reaches. Both decoded without dynrng:

@@ -51,7 +51,7 @@ pub(crate) fn dependent_chanmap(frame: &[u8]) -> Result<Option<u16>, Error> {
 /// The speakers of the full-bandwidth channels of `acmod`, in coding order
 /// (Table 5.8: L C R, then the surround or surrounds).
 fn coded_speakers(acmod: u8) -> &'static [Speaker] {
-    use Speaker::*;
+    use Speaker::{BC, FC, FL, FR, SL, SR};
     match acmod {
         0 | 2 => &[FL, FR],
         1 => &[FC],
@@ -91,7 +91,7 @@ const CHANMAP_LFE: u16 = 1;
 /// two (the LFE location, bit 15, is not one of them); `Err` naming the
 /// first location this decoder has no output for.
 fn chanmap_locations(chanmap: u16) -> Result<Vec<Speaker>, String> {
-    use Speaker::*;
+    use Speaker::{BC, BL, BR, FC, FL, FR, SL, SR};
     let mut out = Vec::new();
     for (bit, name) in CHANMAP_LOCATIONS[..15].iter().enumerate() {
         if chanmap & (0x8000 >> bit) == 0 {

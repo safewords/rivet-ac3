@@ -27,6 +27,8 @@ fn fnv(hash: &mut u64, bytes: impl IntoIterator<Item = u8>) {
 }
 
 fn main() {
+    type Case<'a> = (&'a str, Format, Layout, bool, u32, &'a [f32]);
+
     let args: Vec<String> = std::env::args().collect();
     let raw = std::fs::read(args.get(1).expect("pcm file")).unwrap();
     let passes: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(5);
@@ -48,14 +50,13 @@ fn main() {
             [
                 l,
                 r,
-                0.5 * (l + r),
+                f32::midpoint(l, r),
                 0.25 * (l + r),
                 0.5 * (l - r),
                 0.5 * (r - l),
             ]
         })
         .collect();
-    type Case<'a> = (&'a str, Format, Layout, bool, u32, &'a [f32]);
     let cases: [Case; 3] = [
         (
             "ac3 2.0 192k",
@@ -97,7 +98,9 @@ fn main() {
             frames.extend(enc.flush().unwrap());
         });
         let mut h = 0xcbf2_9ce4_8422_2325u64;
-        frames.iter().for_each(|f| fnv(&mut h, f.iter().copied()));
+        for f in &frames {
+            fnv(&mut h, f.iter().copied());
+        }
         println!(
             "encode  {name:<14} {:7.1} x realtime (stream hash {h:016x})",
             secs / t

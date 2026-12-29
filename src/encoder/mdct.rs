@@ -177,13 +177,7 @@ pub(crate) fn mdct_block(input: &[f32; 512], blksw: bool, coeffs: &mut [f32; 256
         x[n] = f64::from(input[n]) * w[n];
     }
     let (long, short) = plans();
-    if !blksw {
-        let mut out = [0.0f64; 256];
-        transform(&x, 128, long, &mut out);
-        for k in 0..256 {
-            coeffs[k] = out[k] as f32;
-        }
-    } else {
+    if blksw {
         let mut o1 = [0.0f64; 128];
         let mut o2 = [0.0f64; 128];
         transform(&x[..256], 0, short, &mut o1);
@@ -191,6 +185,12 @@ pub(crate) fn mdct_block(input: &[f32; 512], blksw: bool, coeffs: &mut [f32; 256
         for k in 0..128 {
             coeffs[2 * k] = o1[k] as f32;
             coeffs[2 * k + 1] = o2[k] as f32;
+        }
+    } else {
+        let mut out = [0.0f64; 256];
+        transform(&x, 128, long, &mut out);
+        for k in 0..256 {
+            coeffs[k] = out[k] as f32;
         }
     }
 }

@@ -28,10 +28,7 @@ fn main() {
         .with_writer(std::io::stderr)
         .without_time()
         .init();
-    let drc: f32 = args
-        .get(3)
-        .map(|s| s.parse().expect("drc_scale"))
-        .unwrap_or(1.0);
+    let drc: f32 = args.get(3).map_or(1.0, |s| s.parse().expect("drc_scale"));
     let es = std::fs::read(&args[1]).expect("read input");
     let mut dec = FrameDecoder::new(drc);
     match args.get(4).map(String::as_str) {

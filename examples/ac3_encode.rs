@@ -98,7 +98,9 @@ fn main() {
         eprintln!("{}: {e}", args[1]);
         std::process::exit(1);
     });
-    let eac3 = args[2].ends_with(".eac3") || args[2].ends_with(".ec3");
+    let eac3 = std::path::Path::new(&args[2])
+        .extension()
+        .is_some_and(|x| x == "eac3" || x == "ec3");
     let (layout, lfe) = match wav.channels {
         1 => (Layout::Mono, false),
         2 => (Layout::Stereo, false),

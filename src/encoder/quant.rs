@@ -15,6 +15,10 @@ pub(super) fn quantize(m: f32, bap: u8) -> u32 {
         0 => 0,
         1..=5 => {
             let l = SYM_LEVELS[bap as usize] as f32;
+            #[allow(
+                clippy::manual_midpoint,
+                reason = "small values: the sum cannot overflow, and this runs for every mantissa"
+            )]
             let i = ((m * l + (l - 1.0)) * 0.5).round();
             i.clamp(0.0, l - 1.0) as u32
         }
@@ -117,13 +121,12 @@ impl Packer {
         bits: u32,
     ) {
         let zero = (levels - 1) / 2;
-        let (idx, filled) = match open.take() {
-            Some(o) => o,
-            None => {
-                let v = (0..n).fold(0, |acc, _| acc * levels + zero);
-                items.push((v, bits));
-                (items.len() - 1, 0)
-            }
+        let (idx, filled) = if let Some(o) = open.take() {
+            o
+        } else {
+            let v = (0..n).fold(0, |acc, _| acc * levels + zero);
+            items.push((v, bits));
+            (items.len() - 1, 0)
         };
         let weight = levels.pow(u32::from(n - 1 - filled));
         items[idx].0 = items[idx].0 - zero * weight + code * weight;
