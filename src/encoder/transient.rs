@@ -18,6 +18,10 @@ struct Biquad {
 impl Biquad {
     /// Second-order Butterworth-section high-pass at `fc` with quality `q`,
     /// by the bilinear transform.
+    #[allow(
+        clippy::manual_midpoint,
+        reason = "(1 + c) / 2 is the filter's formula, not an average"
+    )]
     fn highpass(fs: f32, fc: f32, q: f32) -> Self {
         let w0 = 2.0 * std::f32::consts::PI * fc / fs;
         let (s, c) = w0.sin_cos();

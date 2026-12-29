@@ -60,10 +60,12 @@ pub struct Header {
 
 impl Header {
     /// Output channels (fbw + LFE). Dual mono counts as 2.
+    #[must_use]
     pub fn channels(&self) -> usize {
         self.nfchans + usize::from(self.lfeon)
     }
     /// PCM samples per channel this syncframe produces.
+    #[must_use]
     pub fn samples(&self) -> usize {
         self.numblks * NB
     }
@@ -72,8 +74,9 @@ impl Header {
     /// them (`output_order`): the fronts, the LFE, then the surrounds.
     /// `acmod` 2/1 has one surround behind (FL FR BC), 2/2 and 3/2 a side
     /// pair; dual mono is read as a front pair.
+    #[must_use]
     pub fn speakers(&self) -> Vec<crate::Speaker> {
-        use crate::Speaker::*;
+        use crate::Speaker::{BC, FC, FL, FR, LFE, SL, SR};
         let mut labels = match self.acmod {
             1 => vec![FC],
             0 | 2 | 4 | 6 => vec![FL, FR],
@@ -94,13 +97,10 @@ impl Header {
 /// Table 5.8: full-bandwidth channels per `acmod`.
 pub(super) fn nfchans_for(acmod: u8) -> usize {
     match acmod {
-        0 => 2,
         1 => 1,
-        2 => 2,
-        3 => 3,
-        4 => 3,
-        5 => 4,
-        6 => 4,
+        0 | 2 => 2,
+        3 | 4 => 3,
+        5 | 6 => 4,
         7 => 5,
         _ => 0,
     }
@@ -113,6 +113,13 @@ fn err(msg: impl Into<String>) -> Error {
 /// Parse `syncinfo()` and the fixed-position fields of `bsi()` — enough to
 /// size the frame and know its layout. The full `bsi` walk happens in
 /// [`FrameDecoder::decode`].
+///
+/// # Errors
+///
+/// [`Error::Decode`] when `data` is shorter than 8 bytes, does not start with
+/// the syncword or holds a reserved or out-of-range code, and
+/// [`Error::Unsupported`] for a `bsid` that is neither AC-3 (up to 8) nor
+/// E-AC-3 (16).
 pub fn parse_header(data: &[u8]) -> Result<Header, Error> {
     if data.len() < 8 {
         return Err(err("ac3: frame shorter than the 8-byte sync header"));
@@ -229,6 +236,10 @@ fn sample_rate_for(fscod: u8, fscod2: u8) -> u32 {
 /// Per-channel decode state; one instance per fbw channel, one for the
 /// coupling channel (index [`CPL`]) and one for the LFE ([`LFE`]).
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per syntax element of the bit stream, named as in A/52"
+)]
 struct Chan {
     blksw: bool,
     dith: bool,
@@ -397,6 +408,10 @@ impl std::fmt::Display for Features {
 }
 
 /// Per-syncframe parse state (fields that live from `audfrm` to the last block).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per syntax element of the bit stream, named as in A/52"
+)]
 struct Frame {
     hdr: Header,
     // E-AC-3 audfrm
@@ -451,6 +466,7 @@ impl FrameDecoder {
     /// `drc_scale` in 0.0..=1.0: 1.0 applies `dynrng` as the stream asks
     /// (the spec's required default), 0.0 ignores it, in between applies the
     /// gain raised to that power (partial compression, §7.7.1.2).
+    #[must_use]
     pub fn new(drc_scale: f32) -> Self {
         Self {
             delay: vec![[0.0; NB]; NCH],
@@ -480,6 +496,7 @@ impl FrameDecoder {
     /// channel differs in exactly these blocks, so a cross-check can mask
     /// them (`RIVET_AC3_MASK_MIXED` in `tests/ac3_decode_vectors.rs`). Bounded by the number of such blocks in
     /// the stream, which is small.
+    #[must_use]
     pub fn mixed_transform_blocks(&self) -> &[u64] {
         &self.mixed_blksw
     }
@@ -498,6 +515,7 @@ impl FrameDecoder {
     /// the §7.3.4 reconstruction — so the cross-check tooling
     /// (`examples/ac3_strip_dither.rs`) clears them to make a stream
     /// deterministic.
+    #[must_use]
     pub fn dithflag_bit_offsets(&self) -> &[Option<usize>] {
         let n = self.last.map_or(0, |h| h.numblks);
         &self.dith_offsets[..n]
@@ -507,6 +525,7 @@ impl FrameDecoder {
     /// (from the syncword) where its mantissas begin and where the block
     /// ends. The last block's end is where `auxdata` begins. Diagnostic: the
     /// encoder's tests check the §5.5 placement rules and the padding with it.
+    #[must_use]
     pub fn block_bit_ranges(&self) -> &[(usize, usize)] {
         let n = self.last.map_or(0, |h| h.numblks);
         &self.block_bits[..n]
@@ -522,12 +541,14 @@ impl FrameDecoder {
     }
 
     /// Which coding tools the stream has exercised so far.
+    #[must_use]
     pub fn features(&self) -> Features {
         self.feat
     }
 
     /// `(blocks with a non-unity dynrng word, blocks decoded)` so far —
     /// tells whether a stream exercised dynamic range compression at all.
+    #[must_use]
     pub fn drc_stats(&self) -> (u64, u64) {
         (self.drc_blocks, self.blocks)
     }
@@ -542,11 +563,13 @@ impl FrameDecoder {
 
     /// `(dithered, total)` mantissa bins seen so far: how many zero-bit
     /// mantissas were noise-filled versus all mantissas decoded.
+    #[must_use]
     pub fn dither_stats(&self) -> (u64, u64) {
         (self.dithered_bins, self.total_bins)
     }
 
     /// The header of the last syncframe decoded.
+    #[must_use]
     pub fn last_header(&self) -> Option<Header> {
         self.last
     }
@@ -571,6 +594,13 @@ impl FrameDecoder {
     /// channel order for the layout (fronts, LFE, then surrounds).
     /// Returns `Ok(None)` for E-AC-3 substreams other than independent
     /// substream 0, which are skipped per Annex E §3.8.1.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`parse_header`]; [`Error::Decode`] when `data` is shorter than
+    /// the frame its header announces or the frame breaks the syntax or runs
+    /// past its end; [`Error::Unsupported`] for enhanced coupling. `out` may
+    /// then have grown by a frame that is only partly decoded.
     pub fn decode(&mut self, data: &[u8], out: &mut Vec<f32>) -> Result<Option<Header>, Error> {
         let hdr = parse_header(data)?;
         if data.len() < hdr.frame_len {
@@ -715,7 +745,7 @@ impl FrameDecoder {
         }
         // converter exponent strategy (E-AC-3 → AC-3 converter side info; unused)
         if hdr.strmtyp == 0 {
-            let convexpstre = if nb != 6 { br.read_bit()? } else { true };
+            let convexpstre = if nb == 6 { true } else { br.read_bit()? };
             if convexpstre {
                 for _ in 0..hdr.nfchans {
                     br.read(5)?;
@@ -779,7 +809,7 @@ impl FrameDecoder {
             }
         }
         // block start info
-        let blkstrtinfoe = if nb != 1 { br.read_bit()? } else { false };
+        let blkstrtinfoe = if nb == 1 { false } else { br.read_bit()? };
         if blkstrtinfoe {
             let words = (hdr.frame_len / 2) as u32;
             let nblkstrtbits = (nb - 1) * (4 + (32 - (words - 1).leading_zeros()) as usize);
@@ -821,6 +851,10 @@ impl FrameDecoder {
     /// transform coefficients (`Chan::coeffs`).
     // Loops mirror the spec's pseudo-code index for index.
     #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::float_cmp,
+        reason = "1.0 is exactly what a gain of 0 dB comes out as, and is skipped"
+    )]
     fn decode_block(&mut self, br: &mut BitReader, f: &mut Frame, blk: usize) -> Result<(), Error> {
         let hdr = f.hdr;
         let eac3 = hdr.eac3;
@@ -1090,7 +1124,13 @@ impl FrameDecoder {
             self.feat.remat_blocks += u64::from(f.rematflg[..f.nrematbd].iter().any(|&r| r));
         }
         // --- exponent strategy and channel bandwidth --------------------------
-        if !eac3 {
+        if eac3 {
+            self.chans[CPL].expstr = f.cplexpstr_blk[blk];
+            for ch in 0..nf {
+                self.chans[ch].expstr = f.chexpstr_blk[blk][ch];
+            }
+            self.chans[LFE].expstr = f.lfeexpstr_blk[blk];
+        } else {
             if f.cplinu {
                 self.chans[CPL].expstr = br.read(2)? as u8;
             }
@@ -1100,12 +1140,6 @@ impl FrameDecoder {
             if hdr.lfeon {
                 self.chans[LFE].expstr = br.read(1)? as u8;
             }
-        } else {
-            self.chans[CPL].expstr = f.cplexpstr_blk[blk];
-            for ch in 0..nf {
-                self.chans[ch].expstr = f.chexpstr_blk[blk][ch];
-            }
-            self.chans[LFE].expstr = f.lfeexpstr_blk[blk];
         }
         for ch in 0..nf {
             let c = &mut self.chans[ch];
@@ -1234,11 +1268,7 @@ impl FrameDecoder {
         }
         // --- fast gain codes (E-AC-3) ----------------------------------------
         if eac3 {
-            let fgaincode = if f.frmfgaincode {
-                br.read_bit()?
-            } else {
-                false
-            };
+            let fgaincode = f.frmfgaincode && br.read_bit()?;
             if fgaincode {
                 if f.cplinu {
                     self.chans[CPL].fgaincod = br.read(3)? as u8;
@@ -1328,8 +1358,8 @@ impl FrameDecoder {
                 (0..nf)
                     .map(|c| self.chans[c].bap[..self.chans[c].endmant]
                         .iter()
-                        .filter(|&&b| b == 1)
-                        .count())
+                        .map(|&b| usize::from(b == 1))
+                        .sum::<usize>())
                     .collect::<Vec<_>>(),
                 (0..nf)
                     .map(|c| self.chans[c].exps[30..42].to_vec())
@@ -2185,6 +2215,7 @@ fn parse_eac3_bsi(br: &mut BitReader, hdr: &Header) -> Result<(), Error> {
 /// CRC-16 with generator x¹⁶ + x¹⁵ + x² + 1 over the syncframe minus its
 /// syncword (§7.10.1: "the sync word is not covered by either CRC"): for a
 /// valid AC-3 or E-AC-3 frame the register reads zero after `crc2`.
+#[must_use]
 pub fn frame_crc_ok(frame: &[u8]) -> bool {
     let mut crc: u16 = 0;
     for &b in frame.iter().skip(2) {
@@ -2235,6 +2266,8 @@ mod tests {
 
     #[test]
     fn layouts_follow_acmod_in_output_order() {
+        use crate::Speaker::*;
+
         let h = |acmod: u8, lfeon: bool| Header {
             eac3: false,
             strmtyp: 0,
@@ -2251,7 +2284,6 @@ mod tests {
             dialnorm: 31,
             bitrate_kbps: 448,
         };
-        use crate::Speaker::*;
         for (acmod, lfeon, speakers) in [
             (7, true, &[FL, FR, FC, LFE, SL, SR][..]),
             (7, false, &[FL, FR, FC, SL, SR][..]),

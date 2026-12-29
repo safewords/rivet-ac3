@@ -178,6 +178,7 @@ pub struct Frame {
 
 impl Frame {
     /// The speakers the channels carry, in slot order.
+    #[must_use]
     pub fn speakers(&self) -> Vec<Speaker> {
         self.layout.clone()
     }
@@ -230,11 +231,13 @@ impl Default for Decoder {
 
 impl Decoder {
     /// A decoder with the default [`Options`].
+    #[must_use]
     pub fn new() -> Self {
         Self::with_options(Options::default())
     }
 
     /// A decoder with the given options.
+    #[must_use]
     pub fn with_options(opts: Options) -> Self {
         Self {
             inner: FrameDecoder::new(opts.drc_scale),
@@ -258,21 +261,29 @@ impl Decoder {
     }
 
     /// The header of the most recent syncframe decoded, if any.
+    #[must_use]
     pub fn last_header(&self) -> Option<Header> {
         self.inner.last_header()
     }
 
     /// The syncframe decoder underneath, for its statistics.
+    #[must_use]
     pub fn frame_decoder(&self) -> &FrameDecoder {
         &self.inner
     }
 
     /// Bytes held back: a partial syncframe waiting for the rest.
+    #[must_use]
     pub fn buffered(&self) -> usize {
         self.buf.len()
     }
 
     /// Append `data` and decode every whole syncframe now buffered.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] for a stream that uses what this decoder does not
+    /// implement; damaged syncframes are skipped, not reported.
     pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Frame>, Error> {
         self.buf.extend_from_slice(data);
         self.drain()
@@ -280,6 +291,10 @@ impl Decoder {
 
     /// Decode what is buffered and drop any partial syncframe left at the
     /// end. Call once at the end of the stream.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`], as [`Decoder::decode`] returns it.
     pub fn flush(&mut self) -> Result<Vec<Frame>, Error> {
         let mut frames = self.drain()?;
         frames.extend(self.pending.take().map(|(f, _)| f));
@@ -289,6 +304,10 @@ impl Decoder {
 
     /// Decode a dependent substream's syncframe into the pending programme
     /// frame.
+    #[allow(
+        clippy::used_underscore_binding,
+        reason = "the binding is read only with the `tracing` feature on"
+    )]
     fn add_dependent(&mut self, frame: &[u8], substreamid: u8) -> Result<(), Error> {
         self.has_dependents = true;
         // Decoded even with no programme frame to join (one already gone
@@ -325,6 +344,10 @@ impl Decoder {
         Ok(())
     }
 
+    #[allow(
+        clippy::used_underscore_binding,
+        reason = "the binding is read only with the `tracing` feature on"
+    )]
     fn drain(&mut self) -> Result<Vec<Frame>, Error> {
         let mut frames = Vec::new();
         let mut pos = 0usize;
@@ -418,6 +441,6 @@ impl std::fmt::Debug for Decoder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Decoder")
             .field("buffered", &self.buf.len())
-            .finish()
+            .finish_non_exhaustive()
     }
 }

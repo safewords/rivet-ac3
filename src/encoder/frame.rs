@@ -74,6 +74,10 @@ impl CplRange {
 
 /// Everything fixed for one substream.
 #[derive(Clone, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per syntax element of the bit stream, named as in A/52"
+)]
 pub(super) struct Params {
     pub eac3: bool,
     pub strmtyp: u8,
@@ -106,6 +110,10 @@ struct Co {
 }
 
 #[derive(Clone, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per syntax element of the bit stream, named as in A/52"
+)]
 struct BlockPlan {
     blksw: [bool; MAX_FBW],
     dith: [bool; MAX_FBW],
@@ -342,7 +350,7 @@ impl SubEncoder {
             lo = hi;
         }
         while hi - lo > 1 {
-            let mid = (lo + hi) / 2;
+            let mid = usize::midpoint(lo, hi);
             if fits(mid) {
                 lo = mid;
             } else {
@@ -662,7 +670,12 @@ impl SubEncoder {
                     bp.rematflg[b] = true;
                     for i in lo..hi {
                         let (l, r) = (c[0][i], c[1][i]);
-                        c[0][i] = (l + r) * 0.5;
+                        #[allow(
+                            clippy::manual_midpoint,
+                            reason = "one step of an inner loop, and the sum cannot overflow"
+                        )]
+                        let mid = (l + r) * 0.5;
+                        c[0][i] = mid;
                         c[1][i] = (l - r) * 0.5;
                     }
                 }
@@ -793,15 +806,12 @@ impl SubEncoder {
             };
             let coded = exponents::code_track(t, &strat[i]);
             for (b, c) in coded.into_iter().enumerate() {
-                match c {
-                    Some((s, set)) => {
-                        w.plan[b].expstr[ch] = s;
-                        w.exps[b][ch] = Some(set);
-                    }
-                    None => {
-                        w.plan[b].expstr[ch] = REUSE;
-                        w.exps[b][ch] = None;
-                    }
+                if let Some((s, set)) = c {
+                    w.plan[b].expstr[ch] = s;
+                    w.exps[b][ch] = Some(set);
+                } else {
+                    w.plan[b].expstr[ch] = REUSE;
+                    w.exps[b][ch] = None;
                 }
             }
         }

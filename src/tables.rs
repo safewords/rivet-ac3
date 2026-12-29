@@ -300,6 +300,7 @@ pub const GAQ_REMAP_B: [[[i16; 2]; 3]; 12] = [
 pub const HTH: [[u16; 50]; 3] = [HTH_0, HTH_1, HTH_2];
 
 /// The VQ codebook for a hebap in 1..=7 (Tables E4.1–E4.7).
+#[must_use]
 pub fn vq_table(hebap: u8) -> &'static [[i16; 6]] {
     match hebap {
         1 => &VQ_HEBAP_1,
@@ -1517,12 +1518,12 @@ mod tests {
         assert_eq!(BNDSZ.len(), 50);
         for i in 0..49 {
             assert_eq!(
-                BNDTAB[i] as u16 + BNDSZ[i] as u16,
-                BNDTAB[i + 1] as u16,
+                u16::from(BNDTAB[i]) + u16::from(BNDSZ[i]),
+                u16::from(BNDTAB[i + 1]),
                 "band {i}"
             );
         }
-        assert_eq!(BNDTAB[49] as u16 + BNDSZ[49] as u16, 253);
+        assert_eq!(u16::from(BNDTAB[49]) + u16::from(BNDSZ[49]), 253);
         assert_eq!(sum_u(&BNDSZ), 253);
         assert_eq!(sum_u(&BNDTAB), 2338);
     }
@@ -1638,7 +1639,7 @@ mod tests {
             assert_eq!(u32::from(row[0]), kbps * 2, "48 kHz code {code}");
             assert_eq!(u32::from(row[2]), kbps * 3, "32 kHz code {code}");
             // 44.1 kHz: kbps·1000·1536/44100/16 words, floor for even codes, +1 for odd.
-            let words = (kbps as f64 * 1000.0 * 1536.0 / 44100.0 / 16.0).floor() as u32;
+            let words = (f64::from(kbps) * 1000.0 * 1536.0 / 44100.0 / 16.0).floor() as u32;
             assert_eq!(
                 u32::from(row[1]),
                 words + (code as u32 & 1),

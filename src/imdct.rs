@@ -23,7 +23,7 @@ fn bessel_i0(x: f64) -> f64 {
     let mut term = 1.0;
     let half = x / 2.0;
     for k in 1..60 {
-        term *= (half / k as f64) * (half / k as f64);
+        term *= (half / f64::from(k)) * (half / f64::from(k));
         sum += term;
         if term < sum * 1e-17 {
             break;
@@ -168,36 +168,7 @@ pub(super) fn imdct_block(
     let w = kbd_window();
     let tw = twiddles();
     let mut x = [0.0f64; N];
-    if !blksw {
-        // §7.9.4.1: 512-sample transform.
-        let mut z = [C { re: 0.0, im: 0.0 }; N / 4];
-        for k in 0..N / 4 {
-            let a = f64::from(coeffs[N / 2 - 2 * k - 1]);
-            let b = f64::from(coeffs[2 * k]);
-            z[k] = C {
-                re: a * tw.cos1[k] - b * tw.sin1[k],
-                im: b * tw.cos1[k] + a * tw.sin1[k],
-            };
-        }
-        ifft(&mut z);
-        let mut yr = [0.0f64; N / 4];
-        let mut yi = [0.0f64; N / 4];
-        for n in 0..N / 4 {
-            yr[n] = z[n].re * tw.cos1[n] - z[n].im * tw.sin1[n];
-            yi[n] = z[n].im * tw.cos1[n] + z[n].re * tw.sin1[n];
-        }
-        let wf = |i: usize| f64::from(w[i]);
-        for n in 0..N / 8 {
-            x[2 * n] = -yi[N / 8 + n] * wf(2 * n);
-            x[2 * n + 1] = yr[N / 8 - n - 1] * wf(2 * n + 1);
-            x[N / 4 + 2 * n] = -yr[n] * wf(N / 4 + 2 * n);
-            x[N / 4 + 2 * n + 1] = yi[N / 4 - n - 1] * wf(N / 4 + 2 * n + 1);
-            x[N / 2 + 2 * n] = -yr[N / 8 + n] * wf(N / 2 - 2 * n - 1);
-            x[N / 2 + 2 * n + 1] = yi[N / 8 - n - 1] * wf(N / 2 - 2 * n - 2);
-            x[3 * N / 4 + 2 * n] = yi[n] * wf(N / 4 - 2 * n - 1);
-            x[3 * N / 4 + 2 * n + 1] = -yr[N / 4 - n - 1] * wf(N / 4 - 2 * n - 2);
-        }
-    } else {
+    if blksw {
         // §7.9.4.2: two 256-sample transforms on the interleaved coefficients.
         let mut x1 = [0.0f64; N / 4];
         let mut x2 = [0.0f64; N / 4];
@@ -241,6 +212,35 @@ pub(super) fn imdct_block(
             x[N / 2 + 2 * n + 1] = yi2[N / 8 - n - 1] * wf(N / 2 - 2 * n - 2);
             x[3 * N / 4 + 2 * n] = yi2[n] * wf(N / 4 - 2 * n - 1);
             x[3 * N / 4 + 2 * n + 1] = -yr2[N / 8 - n - 1] * wf(N / 4 - 2 * n - 2);
+        }
+    } else {
+        // §7.9.4.1: 512-sample transform.
+        let mut z = [C { re: 0.0, im: 0.0 }; N / 4];
+        for k in 0..N / 4 {
+            let a = f64::from(coeffs[N / 2 - 2 * k - 1]);
+            let b = f64::from(coeffs[2 * k]);
+            z[k] = C {
+                re: a * tw.cos1[k] - b * tw.sin1[k],
+                im: b * tw.cos1[k] + a * tw.sin1[k],
+            };
+        }
+        ifft(&mut z);
+        let mut yr = [0.0f64; N / 4];
+        let mut yi = [0.0f64; N / 4];
+        for n in 0..N / 4 {
+            yr[n] = z[n].re * tw.cos1[n] - z[n].im * tw.sin1[n];
+            yi[n] = z[n].im * tw.cos1[n] + z[n].re * tw.sin1[n];
+        }
+        let wf = |i: usize| f64::from(w[i]);
+        for n in 0..N / 8 {
+            x[2 * n] = -yi[N / 8 + n] * wf(2 * n);
+            x[2 * n + 1] = yr[N / 8 - n - 1] * wf(2 * n + 1);
+            x[N / 4 + 2 * n] = -yr[n] * wf(N / 4 + 2 * n);
+            x[N / 4 + 2 * n + 1] = yi[N / 4 - n - 1] * wf(N / 4 + 2 * n + 1);
+            x[N / 2 + 2 * n] = -yr[N / 8 + n] * wf(N / 2 - 2 * n - 1);
+            x[N / 2 + 2 * n + 1] = yi[N / 8 - n - 1] * wf(N / 2 - 2 * n - 2);
+            x[3 * N / 4 + 2 * n] = yi[n] * wf(N / 4 - 2 * n - 1);
+            x[3 * N / 4 + 2 * n + 1] = -yr[N / 4 - n - 1] * wf(N / 4 - 2 * n - 2);
         }
     }
     // Step 6: overlap and add, with the encoder's headroom factor undone.

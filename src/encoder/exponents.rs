@@ -124,7 +124,7 @@ fn sequence(
 ) -> usize {
     let g = grpsize(expstr);
     let ngrps = ngroups(set, start, end, expstr);
-    let seq = &mut seq[..1 + 3 * ngrps];
+    let seq = &mut seq[..=(3 * ngrps)];
     let first_bin = match set {
         Set::Absolute => {
             seq[0] = i32::from(want[start].min(15));
@@ -466,7 +466,7 @@ mod tests {
         let mut s = 0x1234_5678u32;
         for _ in 0..200 {
             let mut want = [0u8; 256];
-            for w in want.iter_mut() {
+            for w in &mut want {
                 s ^= s << 13;
                 s ^= s >> 17;
                 s ^= s << 5;

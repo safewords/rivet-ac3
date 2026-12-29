@@ -73,8 +73,9 @@ impl Layout {
     }
 
     /// The speakers of the interleaved input, in order.
+    #[must_use]
     pub fn speakers(self, lfe: bool) -> Vec<Speaker> {
-        use Speaker::*;
+        use Speaker::{BC, BL, BR, FC, FL, FR, LFE, SL, SR};
         let mut v = match self {
             Layout::Mono => vec![FC],
             Layout::DualMono | Layout::Stereo | Layout::TwoOne | Layout::TwoTwo => vec![FL, FR],
@@ -138,6 +139,7 @@ pub struct Config {
 impl Config {
     /// A configuration with the defaults: `bsmod` 0, `dialnorm` 31,
     /// automatic coupling, rematrixing and block switching on.
+    #[must_use]
     pub fn new(
         format: Format,
         sample_rate: u32,
@@ -160,6 +162,7 @@ impl Config {
     }
 
     /// Interleaved input channels.
+    #[must_use]
     pub fn channels(&self) -> usize {
         self.layout.speakers(self.lfe).len()
     }
@@ -230,7 +233,7 @@ impl std::fmt::Debug for Encoder {
         f.debug_struct("Encoder")
             .field("config", &self.cfg)
             .field("buffered", &self.buf.first().map_or(0, Vec::len))
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -288,6 +291,12 @@ fn tune(kbps: f32, nf: usize, lfe: bool, acmod: u8, fs: u32, coupling: Coupling)
 impl Encoder {
     /// An encoder for `cfg`; [`Error::InvalidInput`] for a configuration
     /// outside what the format allows or this encoder implements.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidInput`] for a sample rate, `bsmod`, `dialnorm`, layout
+    /// or bit rate the format does not have, and for a bit rate too low to hold
+    /// the layout's side information.
     pub fn new(cfg: Config) -> Result<Self, Error> {
         let fscod = match cfg.sample_rate {
             48_000 => 0u8,
@@ -337,7 +346,7 @@ impl Encoder {
                     (idx * 2) as u8,
                     &speakers,
                     None,
-                )?);
+                ));
             }
             Format::Eac3 => {
                 if !(32..=6144).contains(&cfg.bitrate_kbps) {
@@ -386,7 +395,7 @@ impl Encoder {
                         0,
                         &speakers,
                         Some(i),
-                    )?);
+                    ));
                 }
             }
         }
@@ -432,26 +441,36 @@ impl Encoder {
     }
 
     /// The configuration in use.
+    #[must_use]
     pub fn config(&self) -> &Config {
         &self.cfg
     }
 
     /// The speakers of the interleaved input, in order.
+    #[must_use]
     pub fn speakers(&self) -> Vec<Speaker> {
         self.cfg.layout.speakers(self.cfg.lfe)
     }
 
     /// Samples per channel in one syncframe (256 × blocks per frame).
+    #[must_use]
     pub fn frame_samples(&self) -> usize {
         self.numblks * 256
     }
 
     /// Samples by which the decoded output lags the input: 256.
+    #[must_use]
     pub fn delay(&self) -> usize {
         256
     }
 
     /// Append interleaved samples and return every syncframe now complete.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidInput`] when `pcm` is not a whole number of samples per
+    /// channel, and [`Error::Unsupported`] when a frame of the bit rate cannot
+    /// hold the side information.
     pub fn encode(&mut self, pcm: &[f32]) -> Result<Vec<Vec<u8>>, Error> {
         if !pcm.len().is_multiple_of(self.channels) {
             return Err(invalid(format!(
@@ -470,6 +489,11 @@ impl Encoder {
     /// Pad with silence until every sample given (plus the transform delay)
     /// is in a syncframe, and return the remaining syncframes. Call once, at
     /// the end of the stream.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] when a frame of the bit rate cannot hold the side
+    /// information.
     pub fn flush(&mut self) -> Result<Vec<Vec<u8>>, Error> {
         let need = self.samples_in + self.delay() as u64;
         let fl = self.frame_samples() as u64;
@@ -531,7 +555,7 @@ fn make_sub(
     frmsizecod: u8,
     speakers: &[Speaker],
     sub_index: Option<usize>,
-) -> Result<Sub, Error> {
+) -> Sub {
     use Speaker::{BL, BR, SL, SR};
     let nf = crate::decoder::nfchans_for(acmod);
     let input = |spk: Speaker| {
@@ -597,12 +621,12 @@ fn make_sub(
         frmsizecod,
         lambda: 1.0,
     };
-    Ok(Sub {
+    Sub {
         enc: SubEncoder::new(p),
         mix,
         num: u128::from(kbps) * 1000 * (numblks as u128 * 256),
         den: u128::from(cfg.sample_rate) * 16,
         words_out: 0,
         frames: 0,
-    })
+    }
 }

@@ -17,6 +17,8 @@
 //!
 //! Run with `--nocapture` for the measured numbers.
 
+use std::fmt::Write as _;
+
 use ac3::tables::{BITRATE_KBPS, FRMSIZETAB};
 use ac3::{
     Config, Coupling, Encoder, Error, Format, FrameDecoder, Layout, Speaker, frame_crc_ok,
@@ -440,6 +442,9 @@ fn eac3_every_layout_and_rate() {
 /// should exercise. The floors are about 3 dB under what was measured.
 #[test]
 fn round_trip_snr() {
+    use Format::*;
+    use Layout::*;
+
     struct Case {
         format: Format,
         fs: u32,
@@ -456,8 +461,6 @@ fn round_trip_snr() {
         kbps,
         min_db,
     };
-    use Format::*;
-    use Layout::*;
     let cases = [
         c(Ac3, 48_000, Mono, false, 64, 18.0),
         c(Ac3, 48_000, Mono, false, 96, 24.0),
@@ -502,13 +505,13 @@ fn round_trip_snr() {
         let coupled = f.cpl_blocks > 0;
         match (k.layout, k.kbps) {
             (Stereo, 96 | 128) => {
-                assert!(coupled && f.phsflg_blocks > 0 && f.remat_blocks > 0, "{f}")
+                assert!(coupled && f.phsflg_blocks > 0 && f.remat_blocks > 0, "{f}");
             }
             (Stereo, _) => assert!(!coupled && f.remat_blocks > 0, "{f}"),
             // 7.1 codes nine channels and the LFE (substream 0's 5.1
             // downmix, then SL SR BL BR): about 83 kbit/s a channel at 768.
             (ThreeTwo, 384 | 448) | (ThreeFour, 768) => assert!(coupled, "{f}"),
-            (ThreeTwo, _) | (Mono, _) | (DualMono, _) => assert!(!coupled, "{f}"),
+            (ThreeTwo | Mono | DualMono, _) => assert!(!coupled, "{f}"),
             _ => {}
         }
         // the 1.8 kHz plucks after silence-free music are not transients at
@@ -573,7 +576,7 @@ fn frequency_response() {
             let worst = g
                 .iter()
                 .fold(0.0f64, |m, v| if v.abs() > m.abs() { *v } else { m });
-            line += &format!(" {:.0}k:{worst:+.2}", f / 1000.0);
+            write!(line, " {:.0}k:{worst:+.2}", f / 1000.0).unwrap();
             if f <= top {
                 assert!(
                     worst.abs() <= 0.5,
@@ -879,6 +882,10 @@ fn seven_one_decodes_to_eight_channels_each_in_its_place() {
             .take(38_400)
             .collect();
         let level = tone_amplitude(&ch, own, 48_000);
+        #[allow(
+            clippy::float_cmp,
+            reason = "the frequencies are copies of the same constants"
+        )]
         let worst = tones
             .iter()
             .filter(|&&t| t != own)
@@ -966,6 +973,10 @@ fn seven_one_substream_zero_is_a_five_one_downmix() {
                 "{spk}: {s}'s tone at {level:+.2} dB, want {gain:+.2}"
             );
         }
+        #[allow(
+            clippy::float_cmp,
+            reason = "the frequencies are copies of the same constants"
+        )]
         for &t in tones
             .iter()
             .filter(|&&t| !want.iter().any(|&s| tone_of(s) == t))
