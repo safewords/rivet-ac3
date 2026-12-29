@@ -21,8 +21,8 @@ use std::fmt::Write as _;
 
 use ac3::tables::{BITRATE_KBPS, FRMSIZETAB};
 use ac3::{
-    Config, Coupling, Encoder, Error, Format, FrameDecoder, Layout, Speaker, frame_crc_ok,
-    parse_header,
+    Config, Coupling, Decoder, Encoder, Error, Format, Frame, FrameDecoder, Layout, Speaker,
+    frame_crc_ok, parse_header,
 };
 
 /// CRC-16, x¹⁶ + x¹⁵ + x² + 1, zero initial state, MSB first (§7.10.1).
@@ -688,6 +688,110 @@ fn chunking_does_not_change_the_stream() {
     // flush covers every input sample plus the 256-sample delay
     let n = pcm.len() / 2;
     assert_eq!(whole.len(), (n + 256).div_ceil(1536));
+}
+
+/// `frame` with the one bit changed that makes a decoder refuse it as
+/// enhanced coupling.
+fn with_enhanced_coupling(frame: &[u8]) -> Vec<u8> {
+    (64..frame.len() * 8)
+        .map(|b| {
+            let mut f = frame.to_vec();
+            f[b / 8] ^= 0x80 >> (b % 8);
+            f
+        })
+        .find(|f| {
+            let mut d = FrameDecoder::new(1.0);
+            d.set_decode_all_substreams(true);
+            matches!(d.decode(f, &mut Vec::new()), Err(Error::Unsupported(_)))
+        })
+        .expect("a frame with coupling")
+}
+
+/// A syncframe the decoder does not implement is reported once and passed
+/// over: the frames before it and after it all come out, whatever the
+/// chunking.
+#[test]
+fn an_unsupported_frame_loses_no_other() {
+    for format in [Format::Ac3, Format::Eac3] {
+        let mut cfg = Config::new(format, 48_000, Layout::Stereo, false, 96);
+        cfg.coupling = Coupling::On;
+        let mut aus = encode(cfg, &signal(&cfg, 0.3));
+        // What should come out: the stream without the two frames.
+        let good = {
+            let mut rest = aus.clone();
+            rest.remove(5);
+            rest.remove(2);
+            let mut d = Decoder::new();
+            let mut v = d.decode(&rest.concat()).unwrap();
+            v.extend(d.flush().unwrap());
+            v
+        };
+        assert!(good.len() > 5);
+        for i in [2, 5] {
+            if format == Format::Eac3 {
+                aus[i] = with_enhanced_coupling(&aus[i]);
+            } else {
+                aus[i][5] = 9 << 3; // bsid 9
+            }
+        }
+        let stream = aus.concat();
+        for chunk in [stream.len(), aus[0].len(), 1000, 7] {
+            let mut d = Decoder::new();
+            let (mut out, mut refused) = (Vec::new(), 0);
+            let mut keep = |r: Result<Vec<Frame>, Error>| match r {
+                Ok(f) => {
+                    out.extend(f);
+                    true
+                }
+                Err(Error::Unsupported(_)) => {
+                    refused += 1;
+                    assert!(refused < 100, "no progress");
+                    false
+                }
+                Err(e) => panic!("{e}"),
+            };
+            for c in stream.chunks(chunk) {
+                keep(d.decode(c));
+            }
+            while !keep(d.flush()) {}
+            assert_eq!(refused, 2, "{format:?} in chunks of {chunk}");
+            assert_eq!(out.len(), good.len(), "{format:?} in chunks of {chunk}");
+            for (i, (o, g)) in out.iter().zip(&good).enumerate() {
+                // The frame after a gap starts with no overlap: its first
+                // 256 samples per channel are its own.
+                let own = if [2, 4].contains(&i) { 2 * 256 } else { 0 };
+                assert_eq!(o.header, g.header);
+                assert!(
+                    o.samples[own..] == g.samples[own..],
+                    "{format:?} in chunks of {chunk}: frame {i}"
+                );
+            }
+        }
+    }
+}
+
+/// An unsupported dependent substream leaves the programme without its
+/// channels, not without the frame.
+#[test]
+fn an_unsupported_dependent_substream_keeps_its_programme() {
+    let mut cfg = Config::new(Format::Eac3, 48_000, Layout::ThreeFour, true, 384);
+    cfg.coupling = Coupling::On;
+    let mut aus = encode(cfg, &signal(&cfg, 0.3));
+    let first = parse_header(&aus[2]).unwrap().frame_len;
+    let bad = with_enhanced_coupling(&aus[2][first..]);
+    aus[2].truncate(first);
+    aus[2].extend(bad);
+    let mut d = Decoder::new();
+    assert!(matches!(
+        d.decode(&aus.concat()),
+        Err(Error::Unsupported(_))
+    ));
+    let mut out = d.decode(&[]).unwrap();
+    out.extend(d.flush().unwrap());
+    let channels: Vec<usize> = out.iter().map(|f| f.channels).collect();
+    let mut want = vec![8; aus.len()];
+    want[2] = 6;
+    assert_eq!(channels, want);
 }
 
 #[test]
