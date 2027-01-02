@@ -238,6 +238,20 @@ block switching; −41, −46 and −45 dB with it off — the long transform
 smears quantisation noise up to 256 samples ahead of the onset, the short
 pair keeps it inside the onset's block.
 
+## Committing
+
+Formatting, clippy (with its pedantic lints) and the tests are checked before
+a commit, so that what is pushed has passed them. Turn the hook on once in
+each clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+It runs the commands in [`.githooks/checks`](.githooks/checks) when a commit
+stages something they could judge, and refuses the commit at the first that
+fails.
+
 ## Provenance and licensing
 
 Written from the text of ATSC A/52:2018 (with Annex E for E-AC-3); **no
